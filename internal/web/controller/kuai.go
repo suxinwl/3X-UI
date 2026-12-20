@@ -35,7 +35,7 @@ type KuaiController struct {
 func NewKuaiController(g *gin.RouterGroup) *KuaiController {
 	a := &KuaiController{
 		client: &http.Client{
-			Timeout: 65 * time.Second,
+			Timeout: 75 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -44,8 +44,10 @@ func NewKuaiController(g *gin.RouterGroup) *KuaiController {
 	g.GET("/config", a.getConfig)
 	g.POST("/config", a.saveConfig)
 	g.GET("/status", a.status)
+	g.GET("/probe", a.probe)
 	g.GET("/screenshot", a.screenshot)
 	g.POST("/region", a.switchRegion)
+	g.POST("/mode", a.switchMode)
 	g.POST("/action", a.action)
 	g.POST("/click", a.click)
 	g.POST("/scroll", a.scroll)
@@ -228,6 +230,21 @@ func (a *KuaiController) status(c *gin.Context) {
 	a.proxyJSON(c, http.MethodGet, path, nil, 15*time.Second)
 }
 
+func (a *KuaiController) probe(c *gin.Context) {
+	path := "/api/probe"
+	target := strings.ToLower(strings.TrimSpace(c.Query("target")))
+	if target != "" {
+		switch target {
+		case "ali", "google", "github", "youtube":
+			path += "?target=" + target
+		default:
+			jsonMsg(c, "Unsupported probe target", errors.New("unsupported probe target"))
+			return
+		}
+	}
+	a.proxyJSON(c, http.MethodGet, path, nil, 18*time.Second)
+}
+
 func (a *KuaiController) screenshot(c *gin.Context) {
 	cfg, _ := a.loadConfig()
 	if cfg.URL == "" || cfg.Token == "" {
@@ -281,7 +298,31 @@ func (a *KuaiController) switchRegion(c *gin.Context) {
 		jsonMsg(c, "Region is required", errors.New("region is required"))
 		return
 	}
-	a.proxyJSON(c, http.MethodPost, "/api/region", req, 60*time.Second)
+	a.proxyJSON(c, http.MethodPost, "/api/region", req, 70*time.Second)
+}
+
+func (a *KuaiController) switchMode(c *gin.Context) {
+	var req struct {
+		Mode      string `json:"mode"`
+		Reconnect *bool  `json:"reconnect,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, "Invalid mode payload", err)
+		return
+	}
+	req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
+	if req.Mode != "full_speed" && req.Mode != "full_mask" {
+		jsonMsg(c, "Unsupported mode", errors.New("mode must be full_speed or full_mask"))
+		return
+	}
+	reconnect := true
+	if req.Reconnect != nil {
+		reconnect = *req.Reconnect
+	}
+	a.proxyJSON(c, http.MethodPost, "/api/mode", gin.H{
+		"mode":      req.Mode,
+		"reconnect": reconnect,
+	}, 70*time.Second)
 }
 
 func (a *KuaiController) action(c *gin.Context) {

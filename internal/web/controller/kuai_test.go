@@ -36,6 +36,19 @@ func TestKuaiControllerConfigAndProxy(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true,"data":{"switched_to":"` + body["region"] + `"}}`))
+		case "/api/mode":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			w.Header().Set("Content-Type", "application/json")
+			mode, _ := body["mode"].(string)
+			_, _ = w.Write([]byte(`{"ok":true,"data":{"mode":"` + mode + `"}}`))
+		case "/api/probe":
+			w.Header().Set("Content-Type", "application/json")
+			tgt := r.URL.Query().Get("target")
+			if tgt == "" {
+				tgt = "all"
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"data":{"target":"` + tgt + `","sites":[{"id":"google","ok":true,"latency_ms":184.5}]}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -91,5 +104,29 @@ func TestKuaiControllerConfigAndProxy(t *testing.T) {
 	engine.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"switched_to":"JP"`) {
 		t.Fatalf("region proxy failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 6. Mode switch validates and proxies
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/panel/api/kuai/mode", strings.NewReader(`{"mode":"full_speed"}`))
+	req.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"mode":"full_speed"`) {
+		t.Fatalf("mode proxy failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/panel/api/kuai/mode", strings.NewReader(`{"mode":"invalid"}`))
+	req.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `"success":false`) {
+		t.Fatalf("expected invalid mode rejection, got: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 7. Probe proxies both full and single-target checks
+	rec = httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/panel/api/kuai/probe?target=google", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"target":"google"`) {
+		t.Fatalf("probe proxy failed: %d %s", rec.Code, rec.Body.String())
 	}
 }
